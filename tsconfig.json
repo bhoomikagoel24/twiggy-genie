@@ -1,0 +1,2 @@
+{ "compilerOptions": { "target": "esnext", "module": "esnext", "moduleResolution": "bundler",
+  "resolveJsonModule": true, "strict": true, "noEmit": true, "skipLibCheck": true, "types": ["node"] } }

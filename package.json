@@ -1,16 +1,24 @@
 {
   "name": "twiggy",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "tsx --test *.test.ts"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
   "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "tsx --test *.test.ts",
+    "seed": "tsx --env-file=.env.local seed.ts",
+    "dev": "tsx --env-file=.env.local server.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.0",
+    "express": "^5.1.0",
+    "pg": "^8.16.0",
+    "zod": "^3.25.0",
+    "tsx": "^4.20.0"
+  },
   "devDependencies": {
-    "tsx": "^4.23.16"
+    "typescript": "^5.9.0",
+    "@types/node": "^24.0.0",
+    "@types/express": "^5.0.0",
+    "@types/pg": "^8.15.0"
   }
 }
