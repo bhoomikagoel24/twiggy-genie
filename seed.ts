@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { pool } from "./db";
+import { databaseUrl } from "./infrastructure/config";
 import restaurants from "./data/restaurants.json";
 import dishes from "./data/dishes.json";
 
+databaseUrl(); // Refuse to seed an implicit local database.
 const schema = readFileSync("schema.sql", "utf8").replaceAll("create table", "create table if not exists");
 await pool.query(schema);
 await pool.query(

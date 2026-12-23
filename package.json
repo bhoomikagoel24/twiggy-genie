@@ -2,23 +2,28 @@
   "name": "twiggy",
   "version": "1.0.0",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "test": "tsx --test *.test.ts",
+    "test": "node --import tsx --test *.test.ts genie/test/unit/*.test.ts evals/*.test.ts",
     "seed": "tsx --env-file=.env.local seed.ts",
-    "dev": "tsx --env-file=.env.local server.ts"
+    "dev": "tsx --env-file=.env.local server.ts",
+    "test:integration": "node --import tsx --test mcp.integration.ts api.integration.ts genie/test/integration/*.integration.ts",
+    "typecheck": "tsc --noEmit",
+    "start": "tsx server.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.17.0",
     "express": "^5.1.0",
     "pg": "^8.16.0",
-    "zod": "^3.25.0",
-    "tsx": "^4.20.0"
+    "tsx": "^4.20.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "typescript": "^5.9.0",
-    "@types/node": "^24.0.0",
     "@types/express": "^5.0.0",
-    "@types/pg": "^8.15.0"
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "typescript": "^5.9.0"
   }
 }

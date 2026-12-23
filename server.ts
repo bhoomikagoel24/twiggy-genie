@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import express, { type ErrorRequestHandler } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -7,14 +9,45 @@ import { authenticate } from "./auth";
 import { api, publicError } from "./api";
 import { searchInput, menuInput, cartInput, placeInput, orderInput } from "./contracts";
 import * as svc from "./service";
+import { genieRouter } from "./genie/routes";
+import { validateServerConfig, ConfigError } from "./infrastructure/config";
+import { requestContext, mcpBoundary, concurrencyGate } from "./infrastructure/http";
 
+const config = (() => {
+  try { return validateServerConfig(); }
+  catch (error) {
+    console.error(JSON.stringify({ event: "invalid_configuration", reason: error instanceof ConfigError ? error.message : "Invalid server config" }));
+    process.exit(1);
+  }
+})();
 const app = express();
+if (config.trustProxyHops > 0) app.set("trust proxy", config.trustProxyHops);
+app.use(requestContext(config.httpLogging));
+let draining = false;
+const mcpCapacity = concurrencyGate(config.mcpConcurrency);
 app.disable("x-powered-by");
+app.use((_req, res, next) => {
+  res.set({
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), geolocation=(), microphone=(self)",
+    ...(config.production ? { "Strict-Transport-Security": "max-age=31536000" } : {}),
+  });
+  next();
+});
+// Validate the MCP HTTP boundary before parsing a body or querying the database.
+app.use("/mcp", mcpBoundary(config));
 app.use(express.json({ limit: "100kb" }));
 app.use("/api", api);
+app.use("/api/genie", genieRouter);
 app.get("/health", async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (draining) { res.status(503).json({ status: "unavailable" }); return; }
   try {
-    await pool.query("select 1");
+    // A health probe is read-only and must not hang indefinitely.
+    const healthQuery = { text: "select 1", query_timeout: 5000 };
+    await pool.query(healthQuery);
     res.json({ status: "ok" });
   } catch {
     res.status(503).json({ status: "unavailable" });
@@ -29,7 +62,7 @@ const dish = z.object({ dish_id: z.string(), name: z.string(), price: z.number()
 function build(u: svc.User) {
   const s = new McpServer({ name: "twiggy", version: "1.0.0" });
   const tool = <I extends z.ZodRawShape>(name: string, description: string, input: I, output: z.ZodRawShape,
-    run: (a: z.objectOutputType<I, z.ZodTypeAny>) => unknown) =>
+    run: (a: z.output<z.ZodObject<I>>) => unknown) =>
     s.registerTool(name, { description, inputSchema: input as z.ZodRawShape, outputSchema: output }, async (a: any) => {
       try {
         const out = (await run(a)) as Record<string, unknown>;
@@ -64,20 +97,44 @@ function build(u: svc.User) {
 }
 
 app.post("/mcp", async (req, res) => {
+  const release = mcpCapacity.acquire();
+  if (!release) { res.set("Retry-After", "2").status(429).json({ error: "MCP server busy; retry later" }); return; }
   try {
     const user = await authenticate(req.headers.authorization);
     if (!user) return void res.status(401).json({ error: "Invalid or missing bearer token" });
     const server = build(user);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    res.on("close", () => { transport.close(); server.close(); });
+    res.once("close", () => {
+      void transport.close().catch(() => undefined);
+      void server.close().catch(() => undefined);
+    });
     await server.connect(transport);
     await transport.handleRequest(req, res, req.body);
   } catch (e) {
     console.error("MCP request failed", e instanceof Error ? e.name : typeof e);
     if (!res.headersSent) res.status(500).json({ error: "Server error" });
-  }
+  } finally { release(); }
 });
 app.all("/mcp", (_req, res) => void res.status(405).end());
+
+// One-origin production delivery: the same Express app serves the built web
+// client. The Vite development proxy still forwards /api to this process.
+const webDist = fileURLToPath(new URL("./frontend/dist/", import.meta.url));
+if (config.production && !existsSync(fileURLToPath(new URL("./frontend/dist/index.html", import.meta.url)))) {
+  console.error(JSON.stringify({ event: "frontend_build_missing", reason: "Build the frontend before starting in production" }));
+  process.exit(1);
+}
+if (existsSync(webDist)) {
+  app.use(express.static(webDist, {
+    index: "index.html",
+    setHeaders(res, path) {
+      if (path.endsWith(".html")) {
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+      }
+    },
+  }));
+}
 
 const jsonError: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) { next(error); return; }
@@ -86,5 +143,41 @@ const jsonError: ErrorRequestHandler = (error, _req, res, next) => {
 };
 app.use(jsonError);
 
-const port = Number(process.env.PORT ?? 3000);
-app.listen(port, () => console.log(`Twiggy running on http://localhost:${port}/mcp`));
+const port = config.port;
+const listener = app.listen(port, () => console.log(`Twiggy running on http://localhost:${port}/mcp`));
+// These bound incoming HTTP headers/body, not the duration of outgoing SSE.
+listener.headersTimeout = 15_000;
+listener.requestTimeout = 30_000;
+listener.keepAliveTimeout = 5_000;
+listener.on("error", (error: NodeJS.ErrnoException) => {
+  console.error(error.code === "EADDRINUSE"
+    ? `Port ${port} is already in use. Stop the existing Twiggy server before restarting.`
+    : `Unable to start Twiggy (${error.code ?? "startup error"}).`);
+  process.exit(1);
+});
+
+function shutdown(signal: "SIGINT" | "SIGTERM") {
+  if (draining) return;
+  draining = true;
+  console.info(JSON.stringify({ event: "shutdown_started", signal }));
+  // Let active requests complete, but never wait forever on a disconnected
+  // browser, long-running SSE stream or a database operation.
+  const deadline = setTimeout(() => {
+    console.error(JSON.stringify({ event: "shutdown_deadline" }));
+    listener.closeAllConnections();
+    process.exit(1);
+  }, 15_000);
+  deadline.unref();
+  listener.close(async () => {
+    try {
+      await pool.end();
+      clearTimeout(deadline);
+      console.info(JSON.stringify({ event: "shutdown_complete" }));
+      process.exit(0);
+    } catch {
+      process.exit(1);
+    }
+  });
+}
+process.once("SIGINT", () => shutdown("SIGINT"));
+process.once("SIGTERM", () => shutdown("SIGTERM"));
