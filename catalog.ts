@@ -2,8 +2,13 @@ import restaurantsRaw from "./data/restaurants.json";
 import dishesRaw from "./data/dishes.json";
 import { etaMin, violation, type Dish, type Profile } from "./core";
 
-// Descriptions are dropped here, so no tool or prompt can ever contain them.
-export const restaurants = new Map(restaurantsRaw.map(({ description, ...r }) => [r.id, r]));
+// Allow-list fields at the trust boundary: descriptions and future free-form metadata
+// cannot enter the commerce or model-facing catalogue through an object spread.
+export const restaurants = new Map(restaurantsRaw.map(r => [r.id, {
+  id: r.id, name: r.name, city: r.city, cuisine: r.cuisine,
+  lat: r.lat, lng: r.lng, rating: r.rating, open_hours: r.open_hours,
+  is_open: r.is_open, price_band: r.price_band,
+}]));
 export const dishes = new Map<string, Dish & { name: string; spice: number; rating: number }>(
   dishesRaw.map((d) => [d.id, {
     id: d.id, restaurantId: d.restaurant_id, name: d.name, price: d.price,
@@ -34,7 +39,7 @@ export function cityCentre(city: string): [number, number] {
 
 export type Query = {
   city: string; text?: string; cuisine?: string; vegOnly?: boolean;
-  maxPrice?: number; minRating?: number; minSpice?: number; maxEta?: number;
+  maxPrice?: number; minRating?: number; minSpice?: number; maxSpice?: number; maxEta?: number;
 };
 
 export function search(q: Query, p: Profile, at = cityCentre(q.city), limit = 10) {
@@ -48,6 +53,7 @@ export function search(q: Query, p: Profile, at = cityCentre(q.city), limit = 10
     if (q.maxPrice !== undefined && d.price > q.maxPrice) return [];
     if (q.minRating !== undefined && d.rating < q.minRating) return [];
     if (q.minSpice !== undefined && d.spice < q.minSpice) return [];
+    if (q.maxSpice !== undefined && d.spice > q.maxSpice) return [];
     const eta = etaMin(d.prepMin, [r.lat, r.lng], at);
     if (q.maxEta !== undefined && eta > q.maxEta) return [];
     return [{ dishId: d.id, name: d.name, price: d.price, spice: d.spice, rating: d.rating,
