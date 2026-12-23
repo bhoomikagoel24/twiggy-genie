@@ -6,10 +6,11 @@ import { createLlm, ProviderError } from "./providers/llm";
 import { runTurn } from "./agent/agent";
 import { readOrderMemory } from "./memory/memory-store";
 import { orderTrackingRouter } from "./tracking/tracking-router";
-import { getSession, acquireTurn, resetSession, SessionError } from "./sessions/state";
+import { getSession, acquireTurn, archiveAndReset, SessionError } from "./sessions/state";
 import { publicPreview } from "./agent/policy";
 import type { Event } from "./types";
 import { viewCart } from "../service";
+import { saveConversation, listConversations, readConversation } from "./sessions/history-store";
 import { cartEvidence } from "./presentation/cart-evidence";
 
 export const genieRouter = Router();
@@ -47,7 +48,7 @@ genieRouter.get("/session", async (req, res) => {
     const session = getSession(user.id);
     const pending = session.pending;
     res.json({
-      conversation_id: session.id, history: session.history,
+      conversation_id: session.id, history: session.transcript ?? session.history,
       preview: pending?.kind === "order" && pending.expiresAt > Date.now() ? publicPreview(pending) : null,
       last_order: session.lastOrder ?? null,
     });
@@ -72,8 +73,29 @@ genieRouter.get("/cart-evidence", async (req, res) => {
 genieRouter.post("/reset", async (req, res) => {
   const user = await authenticate(req.headers.authorization);
   if (!user) { res.status(401).json({ error: "Authentication required" }); return; }
-  try { resetSession(user.id); res.status(204).end(); }
-  catch (error) { res.status(409).json({ error: error instanceof SessionError ? error.message : "Reset failed" }); }
+  try { await archiveAndReset(user.id, saveConversation); res.status(204).end(); }
+  catch (error) { res.status(error instanceof SessionError ? 409 : 503).json({ error: error instanceof SessionError ? error.message : "Could not save the previous chat. Try again." }); }
+});
+
+// Archive endpoints are read-only and scoped to the authenticated account.
+genieRouter.get("/history", async (req, res) => {
+  try {
+    const user = await authenticate(req.headers.authorization);
+    if (!user) { res.status(401).json({ error: "Authentication required" }); return; }
+    res.json({ conversations: await listConversations(user.id) });
+  } catch { res.status(503).json({ error: "Chat history is temporarily unavailable." }); }
+});
+
+genieRouter.get("/history/:id", async (req, res) => {
+  try {
+    const user = await authenticate(req.headers.authorization);
+    if (!user) { res.status(401).json({ error: "Authentication required" }); return; }
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) { res.status(400).json({ error: "Invalid conversation ID" }); return; }
+    const record = await readConversation(user.id, id.data);
+    if (!record) { res.status(404).json({ error: "Conversation not found" }); return; }
+    res.json(record);
+  } catch { res.status(503).json({ error: "Chat history is temporarily unavailable." }); }
 });
 
 function openStream(res: Response) {
@@ -121,6 +143,9 @@ genieRouter.post("/chat", async (req, res) => {
       user, session, message: input.data.message, mcp, llm, emit, signal: abort.signal,
       readMemory: () => readOrderMemory(user.id),
     });
+    // Keep the order flow independent of an optional archive failure. Reset retries
+    // this write before discarding an active session.
+    await saveConversation(session).catch(()=>console.error(JSON.stringify({event:"genie_history_write_failed"})));
   } catch (error) {
     const message = error instanceof SessionError || error instanceof ProviderError
       ? error.message

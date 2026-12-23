@@ -50,3 +50,15 @@ create table orders (
   placed_at timestamptz not null default now(),
   cancelled_at timestamptz
 );
+
+-- Read-only chat history. Never store bearer tokens, confirmation state or tool payloads.
+create table genie_conversations (
+  user_id uuid not null references users on delete cascade,
+  conversation_id uuid not null,
+  title text not null,
+  messages jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, conversation_id)
+);
+create index if not exists genie_conversations_user_recent_idx
+  on genie_conversations (user_id, updated_at desc, conversation_id desc);
