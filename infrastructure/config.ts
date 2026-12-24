@@ -26,6 +26,14 @@ export function databaseUrl(env: Env = process.env): string {
   // URL query parameters can override pg connection config; reject duplicate or
   // conflicting TLS mode settings rather than guessing which takes precedence.
   const params = url.searchParams;
+  // pg's connection-string properties override constructor properties. Keep
+  // operational limits in the validated DB_* configuration, not the URL.
+  const managed = new Set(["query_timeout", "statement_timeout", "lock_timeout",
+    "idle_in_transaction_session_timeout", "connectionTimeoutMillis",
+    "keepAlive", "keepAliveInitialDelayMillis"]);
+  for (const key of params.keys()) {
+    if (managed.has(key)) throw new ConfigError("Configure database timeouts and keepalive through the application configuration, not DATABASE_URL");
+  }
   if (params.getAll("sslmode").length > 1 || params.has("uselibpqcompat") || params.has("ssl") || params.has("host"))
     throw new ConfigError("DATABASE_URL must use a single sslmode without host, ssl or uselibpqcompat overrides");
   // Remote databases and production connections must verify the peer identity.
@@ -61,6 +69,8 @@ export type ServerConfig = {
 export function validateServerConfig(env: Env = process.env): ServerConfig {
   const production = env.NODE_ENV === "production";
   databaseUrl(env);
+  databasePoolOptions(env);
+  databaseTransactionOptions(env);
   const port = integer(env, "PORT", 3000, 1, 65535);
   const trustProxyHops = integer(env, "TRUST_PROXY_HOPS", 0, 0, 5);
   const mcpConcurrency = integer(env, "MCP_MAX_CONCURRENT", 64, 4, 256);
@@ -104,6 +114,22 @@ export function databasePoolOptions(env: Env = process.env) {
     max: integer(env, "DB_POOL_MAX", 10, 1, 50),
     connectionTimeoutMillis: integer(env, "DB_CONNECT_TIMEOUT_MS", 10000, 1000, 60000),
     idleTimeoutMillis: 30000,
+    maxLifetimeSeconds: 300,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
+    query_timeout: integer(env, "DB_QUERY_TIMEOUT_MS", 15000, 5000, 60000),
     application_name: "twiggy-genie",
+  };
+}
+
+export function databaseTransactionOptions(env: Env = process.env) {
+  const queryTimeout = databasePoolOptions(env).query_timeout;
+  const statementTimeoutMs = integer(env, "DB_STATEMENT_TIMEOUT_MS", Math.min(10000, queryTimeout - 1000), 1000, 59000);
+  const lockTimeoutMs = integer(env, "DB_LOCK_TIMEOUT_MS", Math.min(4000, statementTimeoutMs), 100, 59000);
+  if (statementTimeoutMs >= queryTimeout || lockTimeoutMs > statementTimeoutMs)
+    throw new ConfigError("Database timeouts must satisfy lock <= statement < client query timeout");
+  return {
+    statementTimeoutMs, lockTimeoutMs,
+    idleTransactionTimeoutMs: 20000,
   };
 }
