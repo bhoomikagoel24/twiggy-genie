@@ -15,3 +15,9 @@ test("'nuts' covers peanuts and tree nuts", () => {
   const d = [...dishes.values()].find((x) => x.allergens!.includes("tree_nut"))!;
   assert.ok(violation(d, { diet: "nonveg", allergens: ["nuts"] }));
 });
+
+test("maximum spice level filters before truncating and ranking", () => {
+  const hits = search({city:"Bengaluru", maxSpice:2}, { diet:"veg", allergens:[] }, undefined, 3000);
+  assert.ok(hits.length > 0);
+  assert.ok(hits.every(d => d.spice <= 2));
+});

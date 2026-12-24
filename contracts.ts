@@ -9,6 +9,7 @@ export const searchInput = z.object({
   maxPrice: z.number().nonnegative().optional(),
   minRating: z.number().min(0).max(5).optional(),
   minSpice: z.number().int().min(0).max(5).optional(),
+  maxSpice: z.number().int().min(0).max(5).optional(),
   maxEta: z.number().nonnegative().optional(),
 }).strict();
 
