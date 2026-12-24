@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type RequestHandler } from "expres
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { tx } from "./db";
+import { databasePublicError } from "./infrastructure/database";
 import { cityCentre } from "./catalog";
 import {
   authenticate, registerAccount, loginAccount, revokeToken, issueToken,
@@ -16,10 +17,12 @@ export const api = Router();
 
 // A conservative public error allowlist. Never return raw DB errors or stacks.
 export function publicError(error: unknown): { status: number; message: string } {
+  const database = databasePublicError(error);
+  if (database) return database;
   if (error instanceof AuthError) return { status: error.statusCode, message: error.message };
   if (error instanceof z.ZodError) return { status: 400, message: "Invalid request parameters" };
   const message = error instanceof Error ? error.message : "";
-  const allowed = /^(Cart is empty|Restaurant is closed|A cart can hold dishes from one restaurant only|Bad quantity|Unknown confirmation id|Confirmation already used|Confirmation expired|Cart changed, preview again|High-value order needs a second confirmation|Blocked [A-Za-z0-9_-]+: (?:contains [a-z_]+|allergen information is missing|not vegetarian|not Jain-friendly|not eggetarian)|Cannot cancel an order that is [A-Z_]+)$/;
+  const allowed = /^(Cart is empty|Restaurant is closed|A cart can hold dishes from one restaurant only|Bad quantity|Invalid dish price|Unknown confirmation id|Confirmation already used|Confirmation expired|Cart changed, preview again|High-value order needs a second confirmation|Blocked [A-Za-z0-9_-]+: (?:contains [a-z_]+|allergen information is missing|allergen information is unverified|allergy cannot be verified against the catalogue|diet information is missing|invalid dietary preference|not vegetarian|not Jain-friendly|not eggetarian)|Cannot cancel an order that is [A-Z_]+)$/;
   if (allowed.test(message)) return { status: 409, message };
   if (/^(Order not found|User not found|Dish not found in your city|Restaurant not found in your city)$/.test(message))
     return { status: 404, message };

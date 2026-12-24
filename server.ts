@@ -4,7 +4,8 @@ import express, { type ErrorRequestHandler } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { pool } from "./db";
+import { checkDatabase, closeDatabase } from "./db";
+import { databasePublicError } from "./infrastructure/database";
 import { authenticate } from "./auth";
 import { api, publicError } from "./api";
 import { searchInput, menuInput, cartInput, placeInput, orderInput } from "./contracts";
@@ -44,14 +45,12 @@ app.use("/api/genie", genieRouter);
 app.get("/health", async (_req, res) => {
   res.set("Cache-Control", "no-store");
   if (draining) { res.status(503).json({ status: "unavailable" }); return; }
-  try {
-    // A health probe is read-only and must not hang indefinitely.
-    const healthQuery = { text: "select 1", query_timeout: 5000 };
-    await pool.query(healthQuery);
-    res.json({ status: "ok" });
-  } catch {
-    res.status(503).json({ status: "unavailable" });
-  }
+  if (await checkDatabase() && !draining) res.json({ status: "ok" });
+  else res.status(503).json({ status: "unavailable" });
+});
+
+app.get("/live", (_req,res) => {
+  res.set("Cache-Control","no-store").status(draining?503:200).json({status:draining?"unavailable":"ok"});
 });
 
 const item = z.object({ dish_id: z.string(), name: z.string(), qty: z.number(), price: z.number() });
@@ -112,7 +111,10 @@ app.post("/mcp", async (req, res) => {
     await transport.handleRequest(req, res, req.body);
   } catch (e) {
     console.error("MCP request failed", e instanceof Error ? e.name : typeof e);
-    if (!res.headersSent) res.status(500).json({ error: "Server error" });
+    if (!res.headersSent) {
+      const database=databasePublicError(e);
+      res.status(database?.status??500).json({ error:database?.message??"Server error" });
+    }
   } finally { release(); }
 });
 app.all("/mcp", (_req, res) => void res.status(405).end());
@@ -138,6 +140,8 @@ if (existsSync(webDist)) {
 
 const jsonError: ErrorRequestHandler = (error, _req, res, next) => {
   if (res.headersSent) { next(error); return; }
+  const database=databasePublicError(error);
+  if(database){res.status(database.status).json({error:database.message});return;}
   const status = error?.status === 413 ? 413 : error?.status === 400 ? 400 : 500;
   res.status(status).json({ error: status === 413 ? "Request too large" : status === 400 ? "Invalid JSON" : "Internal server error" });
 };
@@ -170,7 +174,7 @@ function shutdown(signal: "SIGINT" | "SIGTERM") {
   deadline.unref();
   listener.close(async () => {
     try {
-      await pool.end();
+      await closeDatabase();
       clearTimeout(deadline);
       console.info(JSON.stringify({ event: "shutdown_complete" }));
       process.exit(0);
