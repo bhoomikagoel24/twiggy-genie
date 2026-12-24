@@ -7,6 +7,21 @@ function usageOf(value: unknown): Usage {
   if (typeof u?.prompt_tokens !== "number" || typeof u?.completion_tokens !== "number") return missingUsage();
   return { inputTokens: u.prompt_tokens, outputTokens: u.completion_tokens, complete: true };
 }
+// Allow-list categories only: failed_generation, raw messages, prompts and keys
+// must never be printed even when debugging an upstream request.
+export function providerErrorCategory(body: unknown): string {
+  if (!body || typeof body !== "object" || !("error" in body)) return "unknown";
+  const e = body.error;
+  if (!e || typeof e !== "object") return "unknown";
+  const allowed = new Set(["tool_use_failed", "invalid_request_error", "context_length_exceeded",
+    "invalid_api_key", "rate_limit_exceeded", "model_not_found"]);
+  for (const key of ["code", "type"] as const) {
+    const value = (e as Record<string, unknown>)[key];
+    if (typeof value === "string" && allowed.has(value)) return value;
+  }
+  return "unknown";
+}
+
 export class ProviderError extends Error {
   constructor(message: string) { super(message); this.name = "ProviderError"; }
 }
@@ -49,7 +64,12 @@ export function createLlm(): Llm {
     } catch { throw new ProviderError("AI provider connection failed or timed out"); }
     if (!response.ok) {
       // Never expose provider response bodies, which may contain credentials or prompts.
-      await response.body?.cancel().catch(() => undefined);
+      if (response.status === 400) {
+        const category = providerErrorCategory(await response.json().catch(() => null));
+        console.warn(JSON.stringify({ event: "genie_provider_bad_request", provider, status: 400, category }));
+      } else {
+        await response.body?.cancel().catch(() => undefined);
+      }
       throw new ProviderError(response.status === 429 ? "AI provider rate limit reached; retry later"
         : `AI provider request failed (HTTP ${response.status})`);
     }
