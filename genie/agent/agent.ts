@@ -7,6 +7,7 @@ import {
 import { appendHistory, type Session } from "../sessions/state";
 import { systemPrompt } from "./prompt";
 import { delegatesFoodChoice } from "./delegation";
+import { mealIntent, matchesMeal } from "./meal-intent";
 import { quantityEdit } from "./quantity-edit";
 import { namedOrder, matchesNamedOrder } from "./named-order";
 import { cartSignature, memoryIntent, selectMemory, type HistoryOrder } from "../memory/memory";
@@ -257,9 +258,11 @@ export async function runTurn(ctx: {
 
     // A fully understood delegated selection does not require provider inference.
     // Use the exact same authenticated MCP tools and cart policy as the LLM path.
-    if (cart.items.length === 0 && delegatesFoodChoice(message)) {
+    const meal = cart.items.length === 0 ? mealIntent(message) : null;
+    if (cart.items.length === 0 && (meal || delegatesFoodChoice(message))) {
       const c = session.constraints;
       const args = searchInput.parse({
+        cuisine: meal?.cuisine,
         maxPrice: c.maxTotal ?? user.budget,
         maxEta: c.maxEta,
         minSpice: c.minSpice,
@@ -272,10 +275,12 @@ export async function runTurn(ctx: {
         ? groups.flatMap(r => Array.isArray(r.dishes) ? r.dishes : []).find(d =>
           typeof d.dish_id === "string" && typeof d.price === "number"
           && d.price <= (c.maxTotal ?? user.budget)
+          && (!meal || matchesMeal(d.dish_id, meal))
           && !validateMutation(cart, d.dish_id, 1, user, c))
         : undefined;
       if (!candidate) {
-        send("I could not find a verified match within your preferences and budget. Would you like to change your budget or delivery time?");
+        const category = meal?.cuisine ? " in the " + meal.cuisine + " category" : "";
+        send(`I couldn't find a verified match${category} within your city, diet, allergy and budget requirements. Would you like me to check a different cuisine without changing your dietary or allergy requirements?`);
         return;
       }
       const edit = cartInput.parse({ dish_id: candidate.dish_id, qty: 1 });
@@ -302,17 +307,9 @@ export async function runTurn(ctx: {
       addUsage(completion.usage);
       if (!completion.calls.length) {
         if (changed) { await prepare(cart); return; }
-        // Live final text stream, with no tool capabilities supplied to the provider.
-        try {
-          modelMessages.push({ role: "assistant", content: completion.text || "I can help with your food order." });
-          modelMessages.push({ role: "user", content: "Give the final concise reply to my original request. Use only the known results; do not claim an order was placed or cancelled." });
-          const finalUsage = await llm.stream(modelMessages, send, signal);
-          addUsage(finalUsage);
-        } catch {
-          usage.complete = false;
-          if (!reply) send(completion.text || "I couldn't complete the response. Please try again.");
-          else send("\n[Response interrupted. Please retry.]");
-        }
+        // A completed response is already the provider's grounded final answer.
+        // Do not re-prompt with the entire tool history merely to rephrase it.
+        send(completion.text.trim() || "I couldn't complete the response. Please try again.");
         return;
       }
       if (completion.calls.length > 6) throw new PolicyError("Too many requested tool calls");

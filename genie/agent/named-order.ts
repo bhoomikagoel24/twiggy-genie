@@ -26,7 +26,11 @@ export function namedOrder(message: string): NamedOrder | null {
   text = text.replace(/\s+please$/, "").trim();
   const leading = new RegExp("^(" + countPattern + ")\\s+").exec(text);
   let qty = leading ? count(leading[1]!) : 1;
-  if (leading) text = text.slice(leading[0].length);
+  if (leading) {
+    text = text.slice(leading[0].length);
+    // A stated quantity and a simple occasion do not change the dish requested.
+    text = text.replace(/\s+for\s+(?:the|my|our)\s+(?:office|team|family|party)$/, "");
+  }
   const trailing = new RegExp("\\s+for\\s+(" + countPattern + ")$").exec(text);
   if (leading && trailing) return null;
   if (trailing) {
