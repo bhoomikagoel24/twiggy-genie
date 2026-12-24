@@ -1,0 +1,28 @@
+# Optional Render Blueprint. No secrets are committed here.
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: node
+    region: singapore
+    plan: free
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --include=dev && npm --prefix frontend ci --include=dev && npm run typecheck && npm --prefix frontend run build
+    startCommand: PUBLIC_ORIGIN="${PUBLIC_ORIGIN:-$RENDER_EXTERNAL_URL}" npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GENIE_PROVIDER
+        value: groq
+      - key: GENIE_MODEL
+        value: openai/gpt-oss-20b
+      - key: ENFORCE_HOURS
+        value: "0"
+      - key: TRUST_PROXY_HOPS
+        value: "0"
+      - key: LOG_HTTP
+        value: "1"
