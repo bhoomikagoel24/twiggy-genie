@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 176" role="img" aria-labelledby="title desc">
+<title id="title">Evaluation outcomes, baseline versus final run</title><desc id="desc">40 cases in each run. Baseline 5 pass, 14 review, 21 fail. Final 14 pass, 21 review, 5 fail. Strict success rose from 12.5% to 35%.</desc>
+<rect x="1" y="1" width="918" height="174" rx="14" fill="#101827" stroke="#2A3650"/>
+<g font-family="Inter,Segoe UI,Arial,sans-serif">
+<text x="25" y="30" fill="#F8FAFC" font-size="16" font-weight="700">Strict task outcomes</text>
+<text x="895" y="30" text-anchor="end" fill="#94A3B8" font-size="13">40 intents per run</text>
+<text x="25" y="69" fill="#CBD5E1" font-size="14" font-weight="600">23 Dec</text><text x="25" y="116" fill="#CBD5E1" font-size="14" font-weight="600">24 Dec</text>
+<g font-size="13" font-weight="700" text-anchor="middle">
+<rect x="110" y="48" width="90" height="32" rx="4" fill="#34D399"/><text x="155" y="69" fill="#102A24">5 pass</text>
+<rect x="200" y="48" width="252" height="32" fill="#334155"/><text x="326" y="69" fill="#F1F5F9">14 review</text>
+<rect x="452" y="48" width="378" height="32" rx="4" fill="#FB923C"/><text x="641" y="69" fill="#3C2415">21 fail</text>
+<rect x="110" y="95" width="252" height="32" rx="4" fill="#34D399"/><text x="236" y="116" fill="#102A24">14 pass</text>
+<rect x="362" y="95" width="378" height="32" fill="#334155"/><text x="551" y="116" fill="#F1F5F9">21 review</text>
+<rect x="740" y="95" width="90" height="32" rx="4" fill="#FB923C"/><text x="785" y="116" fill="#3C2415">5 fail</text>
+</g>
+<text x="895" y="69" text-anchor="end" fill="#CBD5E1" font-size="14" font-weight="600">12.5%</text><text x="895" y="116" text-anchor="end" fill="#6EE7B7" font-size="14" font-weight="700">35.0%</text>
+<text x="110" y="153" fill="#94A3B8" font-size="12">Review outcomes are not included in strict task success.</text>
+</g></svg>
