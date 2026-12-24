@@ -41,3 +41,12 @@ export async function readConversation(userId: string, id: string) {
     "select conversation_id,title,updated_at,messages from genie_conversations where user_id=$1 and conversation_id=$2",[userId,id]);
   return rows[0] ?? null;
 }
+
+export async function renameConversation(userId:string,id:string,title:string) {
+  const {rowCount}=await pool.query("update genie_conversations set title=$3 where user_id=$1 and conversation_id=$2",[userId,id,title]);
+  return rowCount===1;
+}
+export async function deleteConversation(userId:string,id:string) {
+  const {rowCount}=await pool.query("delete from genie_conversations where user_id=$1 and conversation_id=$2",[userId,id]);
+  return rowCount===1;
+}

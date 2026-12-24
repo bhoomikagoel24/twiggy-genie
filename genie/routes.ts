@@ -6,11 +6,11 @@ import { createLlm, ProviderError } from "./providers/llm";
 import { runTurn } from "./agent/agent";
 import { readOrderMemory } from "./memory/memory-store";
 import { orderTrackingRouter } from "./tracking/tracking-router";
-import { getSession, acquireTurn, archiveAndReset, SessionError } from "./sessions/state";
+import { getSession, acquireTurn, archiveAndReset, continueConversation, editArchive, ConversationNotFound, SessionError } from "./sessions/state";
 import { publicPreview } from "./agent/policy";
 import type { Event } from "./types";
 import { viewCart } from "../service";
-import { saveConversation, listConversations, readConversation } from "./sessions/history-store";
+import { saveConversation, listConversations, readConversation, renameConversation, deleteConversation } from "./sessions/history-store";
 import { cartEvidence } from "./presentation/cart-evidence";
 
 export const genieRouter = Router();
@@ -77,7 +77,7 @@ genieRouter.post("/reset", async (req, res) => {
   catch (error) { res.status(error instanceof SessionError ? 409 : 503).json({ error: error instanceof SessionError ? error.message : "Could not save the previous chat. Try again." }); }
 });
 
-// Archive endpoints are read-only and scoped to the authenticated account.
+// Archive reads and mutations are scoped to the authenticated account.
 genieRouter.get("/history", async (req, res) => {
   try {
     const user = await authenticate(req.headers.authorization);
@@ -96,6 +96,46 @@ genieRouter.get("/history/:id", async (req, res) => {
     if (!record) { res.status(404).json({ error: "Conversation not found" }); return; }
     res.json(record);
   } catch { res.status(503).json({ error: "Chat history is temporarily unavailable." }); }
+});
+
+// Explicit continuation uses an authenticated archive; never replay old messages
+// through the agent or restore an old checkout authorization.
+genieRouter.post("/history/:id/continue", async (req,res) => {
+  try {
+    const user=await authenticate(req.headers.authorization);
+    if(!user){res.status(401).json({error:"Authentication required"});return;}
+    const id=z.string().uuid().safeParse(req.params.id);
+    if(!id.success){res.status(400).json({error:"Invalid conversation ID"});return;}
+    const session=await continueConversation(user.id,id.data,
+      value=>readConversation(user.id,value),saveConversation);
+    res.json({conversation_id:session.id,history:session.transcript,preview:null,last_order:null});
+  } catch(error) {
+    res.status(error instanceof ConversationNotFound?404:error instanceof SessionError?409:503)
+      .json({error:error instanceof ConversationNotFound||error instanceof SessionError?error.message:"Could not continue conversation. Try again."});
+  }
+});
+genieRouter.patch("/history/:id", async(req,res)=>{
+  try {
+    const user=await authenticate(req.headers.authorization);
+    if(!user){res.status(401).json({error:"Authentication required"});return;}
+    const id=z.string().uuid().safeParse(req.params.id);
+    const body=z.object({title:z.string().trim().min(1).max(80)}).strict().safeParse(req.body);
+    if(!id.success||!body.success){res.status(400).json({error:"Invalid conversation title or ID"});return;}
+    const ok=await editArchive(user.id,id.data,()=>renameConversation(user.id,id.data,body.data.title));
+    if(!ok){res.status(404).json({error:"Conversation not found"});return;}
+    res.status(204).end();
+  } catch(error){res.status(error instanceof SessionError?409:503).json({error:error instanceof SessionError?error.message:"Could not rename conversation."});}
+});
+genieRouter.delete("/history/:id", async(req,res)=>{
+  try {
+    const user=await authenticate(req.headers.authorization);
+    if(!user){res.status(401).json({error:"Authentication required"});return;}
+    const id=z.string().uuid().safeParse(req.params.id);
+    if(!id.success){res.status(400).json({error:"Invalid conversation ID"});return;}
+    const ok=await editArchive(user.id,id.data,()=>deleteConversation(user.id,id.data));
+    if(!ok){res.status(404).json({error:"Conversation not found"});return;}
+    res.status(204).end();
+  }catch(error){res.status(error instanceof SessionError?409:503).json({error:error instanceof SessionError?error.message:"Could not delete conversation."});}
 });
 
 function openStream(res: Response) {
