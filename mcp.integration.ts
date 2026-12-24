@@ -378,3 +378,30 @@ test("requires additional acknowledgment above Rs. 2000", async (t) => {
 
   assert.equal(cart.total, 2176);
 });
+
+test("maximum spice filter is enforced through the real typed MCP search tool", async t => {
+  const client = await createClient(t);
+  const result = success<{restaurants: {dishes: {spice: number; dish_id: string}[]}[]}>(
+    await call(client, "search_restaurants", { maxSpice: 2, vegOnly: true }),
+  );
+  const items = result.restaurants.flatMap(r => r.dishes);
+  assert.ok(items.length > 0, "expected mild dishes in the test catalogue");
+  assert.ok(items.every(d => d.spice <= 2));
+});
+
+test("rejects an untrusted browser origin before authentication", async () => {
+  const result = await fetch(`${BASE_URL}/mcp`, {
+    method: "POST",
+    headers: { Origin: "https://untrusted.example.invalid", "Content-Type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(result.status, 403);
+  assert.match(result.headers.get("x-request-id") ?? "", /^[a-f0-9-]{36}$/);
+});
+
+test("health endpoint is non-cacheable and returns a correlation ID", async () => {
+  const result = await fetch(`${BASE_URL}/health`);
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+  assert.match(result.headers.get("x-request-id") ?? "", /^[a-f0-9-]{36}$/);
+});
