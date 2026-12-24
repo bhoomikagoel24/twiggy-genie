@@ -1,0 +1,79 @@
+name: Verify Twiggy
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            frontend/package-lock.json
+      - run: npm ci
+      - run: npm --prefix frontend ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm --prefix frontend run build
+      - run: npm --prefix frontend test
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm --prefix frontend audit --omit=dev --audit-level=high
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: twiggy
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: twiggy
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U twiggy -d twiggy"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      NODE_ENV: development
+      PORT: "3000"
+      DATABASE_URL: postgresql://twiggy:ci-only-password@127.0.0.1:5432/twiggy?sslmode=disable
+      GENIE_PROVIDER: groq
+      GENIE_MODEL: openai/gpt-oss-20b
+      GROQ_API_KEY: ci-placeholder-not-a-secret
+      ENFORCE_HOURS: "0"
+      LOG_HTTP: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: node --import tsx seed.ts
+      - name: Run real HTTP and MCP integration suite
+        shell: bash
+        run: |
+          npm start > "$RUNNER_TEMP/twiggy.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 45); do
+            if curl -fsS http://localhost:3000/health; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then cat "$RUNNER_TEMP/twiggy.log"; exit 1; fi
+          npm run test:integration || { cat "$RUNNER_TEMP/twiggy.log"; exit 1; }
