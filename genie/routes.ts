@@ -12,6 +12,7 @@ import type { Event } from "./types";
 import { viewCart } from "../service";
 import { saveConversation, listConversations, readConversation, renameConversation, deleteConversation } from "./sessions/history-store";
 import { cartEvidence } from "./presentation/cart-evidence";
+import { voiceRouter } from "./voice/router";
 
 export const genieRouter = Router();
 const chatSchema = z.object({
@@ -40,6 +41,7 @@ genieRouter.use((_req, res, next) => {
 });
 
 genieRouter.use("/orders", orderTrackingRouter);
+genieRouter.use("/voice", voiceRouter);
 
 genieRouter.get("/session", async (req, res) => {
   const user = await authenticate(req.headers.authorization);
