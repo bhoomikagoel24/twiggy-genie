@@ -151,3 +151,41 @@
   .voice-sheet { max-height:calc(100dvh - 145px);overflow-y:auto; }
 }
 @media(max-width:380px){.topbar .brandmark.twiggy-mark{display:none;}}
+
+/* ---- Layout containment ----
+   Grid rows default to "auto", so a long Recent chats list or a full bag stretched the
+   whole app past the screen. minmax(0,1fr) pins each row to the space available and
+   lets the inner lists scroll instead. */
+.app-shell { grid-template-rows: minmax(0, 1fr); }
+.sidebar, .workspace { min-height: 0; }
+.workspace-body { grid-template-rows: minmax(0, 1fr); }
+.sidebar { overflow-y: auto; }
+.sidebar .conversation-history { min-height: 120px; }
+.cart-wrapper, .cart-panel { min-height: 0; }
+
+/* Short windows (small laptops, zoomed browsers) */
+@media (max-height: 720px) {
+  .sidebar .sidebar-note { display: none; }
+  .sidebar { padding-top: 16px; padding-bottom: 12px; }
+  .cart-panel { overflow-y: auto; }
+  .cart-panel > * { flex-shrink: 0; }
+}
+/* Very short windows (phone in landscape): give the space back to the chat */
+@media (max-height: 520px) {
+  .topbar { min-height: 0; height: auto; padding-top: 6px; padding-bottom: 6px; }
+  .chat-scroll { padding-top: 12px; padding-bottom: 8px; }
+  .composer textarea, .chat-section textarea { min-height: 38px; height: 38px; }
+  .composer-note, .chat-section .disclaimer { display: none; }
+}
+
+/* Chat history: keep the search field on one line and let long titles truncate */
+.history-dialog label.history-search { display: flex; flex-direction: row; align-items: center; }
+.history-items { grid-template-columns: minmax(0, 1fr); }
+.history-group { min-width: 0; }
+
+/* Landscape phones: the whole bag scrolls, so items are not squeezed to one line */
+@media (max-height: 520px) {
+  .cart-wrapper.drawer-open { overflow-y: auto; }
+  .drawer-open .cart-panel { flex: none; height: auto; overflow: visible; }
+  .drawer-open .cart-body { flex: none; overflow: visible; }
+}
