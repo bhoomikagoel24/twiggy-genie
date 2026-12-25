@@ -4,3 +4,6 @@ node_modules/
 frontend/dist/
 coverage/
 *.log
+prev/
+helper.txt
+results/
